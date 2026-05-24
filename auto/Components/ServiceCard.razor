@@ -1,0 +1,42 @@
+@using auto.Models
+
+<article class="service-card">
+    <div class="service-card-main">
+        <div>
+            <p class="service-card-kicker">Booking #@Booking.BookingId</p>
+            <h3>@Booking.CustomerName</h3>
+        </div>
+        <span class="service-chip">@Booking.ServiceType</span>
+    </div>
+
+    <dl class="service-details">
+        <div>
+            <dt>Vehicle</dt>
+            <dd>@Booking.VehicleNumber</dd>
+        </div>
+        <div>
+            <dt>Appointment</dt>
+            <dd>@Booking.AppointmentDate.ToString("dd MMM yyyy, hh:mm tt")</dd>
+        </div>
+    </dl>
+
+    <div class="service-card-actions">
+        <button type="button" class="btn btn-outline-primary btn-sm" @onclick="() => OnEdit.InvokeAsync(Booking)">
+            Edit
+        </button>
+        <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => OnDelete.InvokeAsync(Booking.BookingId)">
+            Delete
+        </button>
+    </div>
+</article>
+
+@code {
+    [Parameter, EditorRequired]
+    public ServiceBooking Booking { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback<ServiceBooking> OnEdit { get; set; }
+
+    [Parameter]
+    public EventCallback<int> OnDelete { get; set; }
+}

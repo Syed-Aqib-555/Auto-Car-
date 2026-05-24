@@ -1,0 +1,340 @@
+@page "/"
+@page "/bookings"
+@rendermode InteractiveServer
+@inject ServiceBookingRepository Repository
+
+<PageTitle>AutoCare+ Service Bookings</PageTitle>
+
+<div class="booking-shell">
+    <header class="booking-header">
+        <div>
+            <p class="section-label">Front desk dashboard</p>
+            <h1>AutoCare+ Service Bookings</h1>
+            <p class="booking-intro">Register, update, look up, and remove vehicle service appointments from one staff-friendly screen.</p>
+        </div>
+        <div class="booking-count">
+            <span>@bookings.Count</span>
+            <small>active bookings</small>
+        </div>
+    </header>
+
+    <section class="dashboard-metrics" aria-label="Booking summary">
+        <div class="metric-tile">
+            <span class="metric-label">Today</span>
+            <strong>@TodaysAppointments</strong>
+            <small>appointments</small>
+        </div>
+        <div class="metric-tile">
+            <span class="metric-label">Services</span>
+            <strong>@UniqueServiceCount</strong>
+            <small>types scheduled</small>
+        </div>
+        <div class="metric-tile">
+            <span class="metric-label">Next visit</span>
+            <strong>@NextAppointmentText</strong>
+            <small>upcoming slot</small>
+        </div>
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(statusMessage))
+    {
+        <div class="status-card status-@statusTone" role="status">
+            <div class="status-badge">@statusBadge</div>
+            <div>
+                <h2>@statusTitle</h2>
+                <p>@statusMessage</p>
+            </div>
+        </div>
+    }
+
+    <div class="booking-workspace">
+        <section class="booking-panel">
+            <div class="panel-heading">
+                <p class="section-label">Booking form</p>
+                <h2>@(isEditing ? $"Edit booking #{formModel.BookingId}" : "Register a new booking")</h2>
+            </div>
+
+            <EditForm Model="@formModel" OnValidSubmit="@SaveBookingAsync" FormName="booking-form">
+                <DataAnnotationsValidator />
+                <ValidationSummary class="validation-summary" />
+
+                <div class="form-grid">
+                    <div class="form-field">
+                        <label for="customerName">Customer name</label>
+                        <InputText id="customerName" class="form-control" @bind-Value="formModel.CustomerName" />
+                    </div>
+
+                    <div class="form-field">
+                        <label for="vehicleNumber">Vehicle number</label>
+                        <InputText id="vehicleNumber" class="form-control" @bind-Value="formModel.VehicleNumber" />
+                    </div>
+
+                    <div class="form-field">
+                        <label for="serviceType">Service type</label>
+                        <InputSelect id="serviceType" class="form-select" @bind-Value="formModel.ServiceType">
+                            <option value="">Choose a service</option>
+                            @foreach (var serviceType in serviceTypes)
+                            {
+                                <option value="@serviceType">@serviceType</option>
+                            }
+                        </InputSelect>
+                    </div>
+
+                    <div class="form-field">
+                        <label for="appointmentDate">Appointment date and time</label>
+                        <input id="appointmentDate"
+                               class="form-control"
+                               type="datetime-local"
+                               @bind="formModel.AppointmentDate"
+                               @bind:format="yyyy-MM-ddTHH:mm" />
+                    </div>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">
+                        @(isEditing ? "Update booking" : "Save booking")
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary" @onclick="ResetForm">
+                        Clear
+                    </button>
+                </div>
+            </EditForm>
+        </section>
+
+        <section class="booking-panel lookup-panel">
+            <div class="panel-heading">
+                <p class="section-label">Quick lookup</p>
+                <h2>Find a booking by ID</h2>
+            </div>
+
+            <div class="lookup-row">
+                <InputNumber class="form-control" @bind-Value="lookupId" placeholder="Booking ID" />
+                <button type="button" class="btn btn-dark" @onclick="LookupBookingAsync">
+                    Find
+                </button>
+            </div>
+        </section>
+    </div>
+
+    <section class="booking-list-section">
+        <div class="panel-heading list-heading">
+            <div>
+                <p class="section-label">All bookings</p>
+                <h2>Service schedule</h2>
+            </div>
+            <button type="button" class="btn btn-outline-primary btn-sm" @onclick="RefreshBookingsAsync" disabled="@isLoading">
+                Refresh
+            </button>
+        </div>
+
+        @if (isLoading)
+        {
+            <p class="empty-state">Loading bookings...</p>
+        }
+        else if (bookings.Count == 0)
+        {
+            <p class="empty-state">No bookings found. Add the first service appointment with the form above.</p>
+        }
+        else
+        {
+            <div class="service-card-grid">
+                @foreach (var booking in bookings)
+                {
+                    <ServiceCard Booking="@booking" OnEdit="@StartEdit" OnDelete="@DeleteBookingAsync" />
+                }
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private readonly string[] serviceTypes =
+    [
+        "Oil Change",
+        "Brake Inspection",
+        "Engine Tune-up",
+        "Battery Check",
+        "Tyre Rotation",
+        "Full Service"
+    ];
+
+    private List<ServiceBooking> bookings = [];
+    private ServiceBooking formModel = CreateEmptyBooking();
+    private int? lookupId;
+    private bool isEditing;
+    private bool isLoading = true;
+    private string? statusTitle;
+    private string? statusMessage;
+    private string statusTone = "info";
+    private string statusBadge = "INFO";
+
+    private int TodaysAppointments => bookings.Count(booking => booking.AppointmentDate.Date == DateTime.Today);
+
+    private int UniqueServiceCount => bookings
+        .Select(booking => booking.ServiceType)
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .Count();
+
+    private string NextAppointmentText => bookings
+        .Where(booking => booking.AppointmentDate >= DateTime.Now)
+        .OrderBy(booking => booking.AppointmentDate)
+        .Select(booking => booking.AppointmentDate.ToString("hh:mm tt"))
+        .FirstOrDefault() ?? "None";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadBookingsAsync();
+    }
+
+    private async Task RefreshBookingsAsync()
+    {
+        await LoadBookingsAsync(showSuccessMessage: true);
+    }
+
+    private async Task LoadBookingsAsync(bool showSuccessMessage = false)
+    {
+        isLoading = true;
+
+        try
+        {
+            bookings = await Repository.GetAllAsync();
+
+            if (showSuccessMessage)
+            {
+                SetStatus("Schedule refreshed", "Bookings loaded successfully.", "success");
+            }
+        }
+        catch (Exception ex)
+        {
+            bookings = [];
+            SetStatus("Database setup needed", GetDatabaseMessage(ex), "warning");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task SaveBookingAsync()
+    {
+        try
+        {
+            if (isEditing)
+            {
+                var updated = await Repository.UpdateAsync(formModel);
+                SetStatus(
+                    updated ? "Booking updated" : "Booking not found",
+                    updated ? "The selected service appointment was updated successfully." : "The record could not be found for update.",
+                    updated ? "success" : "warning");
+            }
+            else
+            {
+                var newId = await Repository.CreateAsync(formModel);
+                SetStatus("Booking saved", $"Booking #{newId} was added to the service schedule.", "success");
+            }
+
+            ResetForm();
+            await LoadBookingsAsync();
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Save failed", GetDatabaseMessage(ex), "danger");
+        }
+    }
+
+    private async Task LookupBookingAsync()
+    {
+        if (lookupId is null or <= 0)
+        {
+            SetStatus("Invalid booking ID", "Enter a booking ID greater than zero to search.", "warning");
+            return;
+        }
+
+        try
+        {
+            var booking = await Repository.GetByIdAsync(lookupId.Value);
+
+            if (booking is null)
+            {
+                SetStatus("No booking found", $"There is no service booking with ID {lookupId}.", "warning");
+                return;
+            }
+
+            StartEdit(booking);
+            SetStatus("Booking loaded", $"Booking #{booking.BookingId} is ready to edit in the form.", "success");
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Lookup failed", GetDatabaseMessage(ex), "danger");
+        }
+    }
+
+    private void StartEdit(ServiceBooking booking)
+    {
+        formModel = new ServiceBooking
+        {
+            BookingId = booking.BookingId,
+            CustomerName = booking.CustomerName,
+            VehicleNumber = booking.VehicleNumber,
+            ServiceType = booking.ServiceType,
+            AppointmentDate = booking.AppointmentDate
+        };
+        isEditing = true;
+    }
+
+    private async Task DeleteBookingAsync(int bookingId)
+    {
+        try
+        {
+            var deleted = await Repository.DeleteAsync(bookingId);
+            SetStatus(
+                deleted ? "Booking deleted" : "Booking already removed",
+                deleted ? $"Booking #{bookingId} was removed from the schedule." : $"Booking #{bookingId} was not found in the database.",
+                deleted ? "success" : "warning");
+
+            if (formModel.BookingId == bookingId)
+            {
+                ResetForm();
+            }
+
+            await LoadBookingsAsync();
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Delete failed", GetDatabaseMessage(ex), "danger");
+        }
+    }
+
+    private void ResetForm()
+    {
+        formModel = CreateEmptyBooking();
+        isEditing = false;
+    }
+
+    private void SetStatus(string title, string message, string tone)
+    {
+        statusTitle = title;
+        statusMessage = message;
+        statusTone = tone;
+        statusBadge = tone switch
+        {
+            "success" => "OK",
+            "warning" => "INFO",
+            "danger" => "ERR",
+            _ => "NOTE"
+        };
+    }
+
+    private static ServiceBooking CreateEmptyBooking()
+    {
+        return new ServiceBooking
+        {
+            AppointmentDate = DateTime.Today.AddHours(9)
+        };
+    }
+
+    private static string GetDatabaseMessage(Exception ex)
+    {
+        return $"Please make sure SQL Server LocalDB is installed and running. Details: {ex.Message}";
+    }
+}
